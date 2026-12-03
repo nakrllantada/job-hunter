@@ -46,8 +46,8 @@ Without a `profile.json` the app falls back to `profile.example.json`, so it run
 
 | Key | Purpose |
 |---|---|
-| `target_roles` | Role tabs shown in the web UI |
-| `search_keyword_sets` | One search per set, e.g. `["laravel"]`, `["react"]` |
+| `target_roles` | Your target positions, shown to Claude by `get_profile` and in Settings |
+| `search_keyword_sets` | One search per set, e.g. `["laravel"]`, `["react"]`; each becomes a focus filter in the web UI |
 | `skills` | Grouped skills used for fit scoring |
 | `focus_skills`, `focus_keywords` | Stack that gets the highest score weight |
 | `preferences.accept_hybrid_onsite_if_salary_php_per_month_at_least` | Salary floor for hybrid/on-site/unknown setups |
@@ -76,6 +76,20 @@ python3 web/app.py      # open http://localhost:8765
 ```
 
 The first load can take about 10 seconds while the feeds are fetched (results are cached for 5 minutes). The server binds to `127.0.0.1` only.
+
+#### Using the job table
+
+| Column / control | What it does |
+|---|---|
+| **Fit** | 0-100 score: your focus stack in the title counts most, then matching skills, seniority words and a listed salary at or above your floor. Jobs whose title doesn't match your stack are capped at 45. |
+| **Setup** | WFH, Hybrid, or "On-site?" (unlabelled listings on boards like JobStreet are likely on-site). |
+| **Salary** | As listed, plus an approximate PHP/month when it can be converted. |
+| **Cost to apply** | **Free** (no fee found), **Fee mentioned**, or **Unpaid/commission?** from the listing text. It is a text heuristic, not a guarantee: never pay to apply. |
+| **Focus buttons** | Multi-select by keyword; "must match all selected" switches from any-of to all-of. |
+| **Done applying** | Marks a job as applied (with the date, **Unmark** to undo) and hides it unless "Show applied" is ticked. |
+| **Skip / Unhide** | Hides a job; tick "Show skipped" to bring it back. |
+| **Block site / Sites bar** | Hides every listing from one source; click the chip again to unblock. |
+| **NEW badge** | Jobs first seen in the last few hours; refreshes merge new jobs into the list instead of replacing it. |
 
 State is stored as JSON in `data/` (git-ignored): `settings.json` (UI settings), `hidden.json` (skipped jobs), `blocked_sources.json`, `applied.json`, `first_seen.json` (NEW badges), `seen.json`, and `external/*.json`.
 
@@ -121,6 +135,28 @@ Snapshot format (see [docs/external-snapshot.example.json](docs/external-snapsho
 
 `setup` is `Remote`, `Hybrid` or `On-site` (anything else is treated as unknown, and unknown/hybrid/on-site roles are kept only above your salary floor). Snapshots do not auto-refresh; re-run a collector when you want fresh results. Site markup changes over time, so a collector may need small selector fixes.
 
+## Web app API
+
+The UI is a thin client over a small local JSON API (all on `127.0.0.1:8765`):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/jobs[?refresh=1]` | Scored job list (cached 5 minutes; `refresh=1` bypasses the cache) |
+| `GET/POST /api/settings` | Read / save UI settings (target positions, keywords, salary floor, custom feeds, disabled sources) |
+| `POST /api/ingest` | `{"source": "name", "jobs": [...]}` replaces `data/external/<name>.json` |
+| `POST /api/hide`, `/unhide`, `/unhide_all` | Skip / unskip jobs (`{"url": ...}`) |
+| `POST /api/apply`, `/unapply` | Mark / unmark a job as applied |
+| `POST /api/block_source`, `/unblock_source` | Block / unblock a whole source |
+| `GET /api/hidden`, `/applied`, `/blocked`, `/profile` | Current state |
+
+## Troubleshooting
+
+- **The list is empty on the first load**: the first fetch takes about 10 seconds; click **Refresh**. If it stays empty, check whether jobs are hidden by "skipped", "applied" or a blocked site, and whether your salary floor is excluding hybrid/on-site roles.
+- **A source shows no jobs**: free feeds can rate-limit (Jobicy) or sit behind a bot check (Himalayas). Errors are returned as `source_errors` in `/api/jobs`.
+- **MCP server not found in Claude Code**: make sure `.mcp.json` exists and its `command` is a Python with `mcp` and `httpx` installed (`pip install -r server/requirements.txt`).
+- **A collector returns nothing**: the site changed its markup; open the script and adjust the selectors. Make sure you are on that site's own domain, and signed in if the site needs it.
+- **Clipboard ingest on Linux/Windows**: `tools/ingest.py` reads the clipboard with macOS `pbpaste`; elsewhere save the JSON to a file and pass its path.
+
 ## Project layout
 
 ```
@@ -141,11 +177,16 @@ data/, results/           Local state, settings and saved results (git-ignored)
 - Indeed, Himalayas web pages and some other sites sit behind CAPTCHAs / Cloudflare checks. This tool does not try to bypass them.
 - Free feeds contain relatively few Laravel / PHP / WordPress / jQuery roles; the extra boards fill most of that gap.
 - Salary is shown only when the listing discloses it. Hybrid/on-site roles with no listed salary are filtered out by design.
+- Collectors are provided as starting points: JobStreet's parsing was checked against the live site, the others may need selector tweaks as sites change.
 - Respect each site's terms of service when collecting listings; use your own account and your own browser session for sites that require login.
 
 ## Privacy
 
 `profile.json`, `.mcp.json`, `data/` and `results/` are git-ignored so personal details, your applied/skipped history and collected listings are never committed.
+
+## Contributing
+
+Issues and pull requests are welcome, especially new collectors in `collectors/` and fixes for sites whose markup has changed. Please keep personal data (profiles, listings snapshots, `data/`) out of commits.
 
 ## License
 
