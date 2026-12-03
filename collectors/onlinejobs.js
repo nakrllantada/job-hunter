@@ -11,13 +11,14 @@
         const l = a.querySelector('a[href*="/jobseekers/job/"]'); if (!l) return;
         const url = 'https://www.onlinejobs.ph' + l.getAttribute('href').split('?')[0];
         if (out[url]) return;
-        const t = a.innerText.replace(/\s+/g, ' ');
-        const posted = (t.match(/Posted on (\d{4}-\d\d-\d\d)/) || [])[1] || '';
-        const after = t.split(/Posted on \d{4}-\d\d-\d\d(?: [\d:]+)?/)[1] || '';
-        const salary = (after.trim().match(/^((?:USD|PHP|₱|\$|Php)?\s?[\d,.\-– ktoKTO/a-z$₱]{2,40}?)(?=\s[A-Z]|$)/) || [])[1] || '';
+        const lines = a.innerText.split('\n').map(x => x.trim()).filter(Boolean);
+        const t = lines.join(' ');
+        const pi = lines.findIndex(x => /^Posted on /.test(x));
+        const posted = ((lines[pi] || '').match(/(\d{4}-\d\d-\d\d)/) || [])[1] || '';
+        const salary = pi >= 0 ? (lines[pi + 1] || '') : '';
         out[url] = {
-          title: l.textContent.trim(), company: '', location: 'Remote (Philippines)', salary: salary.trim(), posted,
-          setup: 'Remote', type: (t.match(/\b(Full Time|Part Time|Gig)\b/) || [])[1] || '', snippet: after.trim().slice(0, 300), url,
+          title: l.textContent.trim().split(/\s{3,}/)[0], company: '', location: 'Remote (Philippines)', salary: salary.length < 60 ? salary : '', posted,
+          setup: 'Remote', type: (t.match(/\b(Full Time|Part Time|Gig)\b/) || [])[1] || '', snippet: lines.slice(pi + 2).join(' ').slice(0, 300), url,
         };
       });
     } catch (e) { console.warn(k, e); }
