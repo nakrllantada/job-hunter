@@ -29,8 +29,28 @@ mcp = FastMCP("job-hunter")
 
 
 # ---------- helpers ----------
+SETTINGS = ROOT / "data" / "settings.json"  # edited from the web UI; overrides profile.json
+
+
+def _settings() -> dict:
+    try:
+        return json.loads(SETTINGS.read_text())
+    except Exception:
+        return {}
+
+
 def _profile() -> dict:
-    return json.loads((PROFILE if PROFILE.exists() else PROFILE_EXAMPLE).read_text())
+    """profile.json (or the example) with the web-UI settings layered on top."""
+    p = json.loads((PROFILE if PROFILE.exists() else PROFILE_EXAMPLE).read_text())
+    st = _settings()
+    if st.get("target_roles"):
+        p["target_roles"] = st["target_roles"]
+    if st.get("keywords"):
+        p["search_keyword_sets"] = [[k] for k in st["keywords"]]
+        p["focus_skills"] = sorted({*map(str.lower, p.get("focus_skills", [])), *map(str.lower, st["keywords"])})
+    if st.get("salary_floor_php"):
+        p["preferences"]["accept_hybrid_onsite_if_salary_php_per_month_at_least"] = int(st["salary_floor_php"])
+    return p
 
 
 def _strip(text: str) -> str:
@@ -275,6 +295,62 @@ async def _wwr(c: httpx.AsyncClient, q: str, fx: dict) -> list[dict]:
     return out
 
 
+def _first(d: dict, *keys, default=""):
+    for k in keys:
+        if d.get(k) not in (None, "", []):
+            return d[k]
+    return default
+
+
+async def _custom_feed(c: httpx.AsyncClient, feed: dict, q: str, fx: dict) -> list[dict]:
+    """User-added source: an RSS/Atom feed or a JSON list of jobs (added from the web UI)."""
+    name = re.sub(r"[^a-z0-9_-]", "", feed.get("name", "custom").lower()) or "custom"
+    r = await c.get(feed["url"])
+    r.raise_for_status()
+    items: list[dict] = []
+    ctype = r.headers.get("content-type", "")
+    if "json" in ctype or r.text.lstrip()[:1] in "[{":
+        data = r.json()
+        if isinstance(data, dict):
+            data = _first(data, "jobs", "data", "results", "items", "offers", default=[])
+        for it in data if isinstance(data, list) else []:
+            if not isinstance(it, dict):
+                continue
+            items.append(dict(
+                title=str(_first(it, "title", "position", "name", "job_title")),
+                url=str(_first(it, "url", "link", "apply_url", "job_url", "applicationLink")),
+                company=str(_first(it, "company", "company_name", "employer", "companyName")),
+                location=str(_first(it, "location", "candidate_required_location", "region", "jobGeo")),
+                desc=str(_first(it, "description", "summary", "content", "jobExcerpt")),
+                date=_first(it, "date", "pubDate", "published", "publication_date", "pubdate"),
+                salary=str(_first(it, "salary", "salary_text", "compensation")),
+            ))
+    else:
+        root = ET.fromstring(r.content)
+        for it in list(root.iter("item")) + list(root.iter("{http://www.w3.org/2005/Atom}entry")):
+            tx = lambda t: (it.findtext(t) or it.findtext("{http://www.w3.org/2005/Atom}" + t) or "").strip()
+            link = tx("link")
+            if not link:
+                el = it.find("{http://www.w3.org/2005/Atom}link")
+                link = el.get("href", "") if el is not None else ""
+            items.append(dict(title=tx("title"), url=link, company=tx("author") or tx("company"), location=tx("location") or tx("region"),
+                              desc=tx("description") or tx("summary") or tx("content"), date=tx("pubDate") or tx("published") or tx("updated"), salary=""))
+    out = []
+    for it in items:
+        if not it["title"] or not it["url"].startswith("http"):
+            continue
+        company, title = it["company"], it["title"]
+        if not company and ": " in title:
+            company, _, title = title.partition(": ")
+        out.append(_row(
+            source=name, title=title, company=company, url=it["url"], location=it["location"],
+            eligible_ph=_eligible(it["location"]) if it["location"] else True,
+            posted=_rss_date(str(it["date"])) if it["date"] else "", salary_text=it["salary"],
+            blurb=_strip(it["desc"])[:4000],
+        ))
+    return out
+
+
 KEYWORD_ONCE: dict = {}
 SOURCES = {"remotive": _remotive, "remoteok": _remoteok, "jobicy": _jobicy, "himalayas": _himalayas, "weworkremotely": _wwr}
 
@@ -330,7 +406,14 @@ async def search_jobs(
     async with httpx.AsyncClient(headers=UA, timeout=25, follow_redirects=True) as c:
         # Remotive/Jobicy/Himalayas take a query; run once per keyword. Others are fetched once.
         jobs = []
+        st = _settings()
+        off = set(st.get("disabled_sources", []))
+        for feed in st.get("custom_feeds", []):
+            if feed.get("url") and feed.get("name", "custom") not in off:
+                jobs.append((feed.get("name", "custom"), _custom_feed(c, feed, keywords[0], fx)))
         for name, fn in SOURCES.items():
+            if name in off:
+                continue
             qs = keywords if name in ("remotive", "jobicy", "himalayas", "remoteok") else keywords[:1]
             if name == "remoteok":
                 KEYWORD_ONCE["remoteok"] = keywords[0]

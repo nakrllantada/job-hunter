@@ -30,6 +30,11 @@ button.lnk{border:0;background:none;color:var(--mut);font-size:12px;padding:4px 
 tr.newrow td{background:color-mix(in srgb,var(--acc) 9%,transparent)}
 .msg{padding:30px;text-align:center;color:var(--mut)}
 .new{color:var(--acc);font-size:11px;font-weight:700;margin-left:6px}
+dialog{max-width:640px;width:92vw;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);padding:18px 20px}
+dialog::backdrop{background:rgba(0,0,0,.45)}dialog h2{margin:0 0 10px;font-size:18px}dialog h3{margin:16px 0 4px;font-size:14px}
+dialog textarea,dialog input[type=text],dialog input[type=number],dialog input[type=url]{width:100%;margin:2px 0}
+dialog .hint{color:var(--mut);font-size:12px;margin:0 0 4px}dialog .row{display:flex;gap:6px;margin:4px 0}dialog .row input{flex:1}
+dialog .err{color:#c0392b;font-size:13px;margin-top:8px}dialog .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 </style>
 </head>
 <body>
@@ -44,12 +49,26 @@ tr.newrow td{background:color-mix(in srgb,var(--acc) 9%,transparent)}
   <label><input type="checkbox" id="showapp"> Show applied (<span id="ac">0</span>)</label>
   <label><input type="checkbox" id="showhid"> Show skipped (<span id="hc">0</span>)</label>
   <button id="refresh">Refresh</button>
+  <button id="cfg">⚙ Settings</button>
   <label><input type="checkbox" id="auto" checked> Auto-refresh (10 min)</label>
 </div>
 <div id="toast" style="display:none;max-width:1200px;margin:6px auto;padding:8px 16px;background:var(--acc);color:#fff;border-radius:8px;font-weight:600"></div>
 <main><div class="wrap"><table>
 <thead><tr><th data-k="fit">Fit ▾</th><th data-k="title">Job title</th><th data-k="company">Company</th><th data-k="setup">Setup</th><th data-k="salary_min_php_month">Salary</th><th data-k="fee_flag">Cost to apply</th><th data-k="posted">Posted</th><th>Apply</th><th></th></tr></thead>
 <tbody id="rows"><tr><td colspan="9" class="msg">Loading jobs…</td></tr></tbody></table></div></main>
+<dialog id="dlg"><h2>Settings</h2>
+<h3>Target positions</h3><p class="hint">One per line. Shown as your target roles and passed to Claude (<code>/find-jobs</code>).</p>
+<textarea id="s_roles" rows="3"></textarea>
+<h3>Search keywords</h3><p class="hint">Separate with commas or new lines (e.g. laravel, react, solutions architect). Each becomes a focus filter and a search term.</p>
+<textarea id="s_kw" rows="3"></textarea>
+<h3>Salary floor for hybrid / on-site (PHP per month)</h3><input type="number" id="s_floor" min="0" step="1000">
+<h3>Sources</h3><p class="hint">Untick to stop using a source. Add any RSS/Atom feed or JSON jobs feed as a new source.</p>
+<div id="s_src"></div><div id="s_feeds"></div><button id="s_addfeed" type="button">+ Add feed (RSS / JSON URL)</button>
+<h3>Add listings from another website</h3><p class="hint">Run a script from <code>collectors/</code> on that site (or build your own list in the format in <code>docs/external-snapshot.example.json</code>) and paste the JSON here.</p>
+<div class="row"><input type="text" id="i_name" placeholder="Site name, e.g. jobstreet"><button id="i_go" type="button">Import</button></div>
+<textarea id="i_json" rows="3" placeholder='[{"title":"…","company":"…","salary":"…","setup":"Remote","url":"https://…"}]'></textarea>
+<div class="err" id="s_err"></div>
+<div class="acts"><button id="s_cancel" type="button">Cancel</button><button id="s_save" class="on" type="button">Save and reload</button></div></dialog>
 <script>
 const $=id=>document.getElementById(id);
 let applied={},blocked=new Set(),hidden=new Set(),jobs=[],role=null,sortK='fit',sortDir=-1,timer;
@@ -138,6 +157,39 @@ document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{const k=th.d
 $('refresh').onclick=()=>load(true);
 $('auto').onchange=setTimer;
 function setTimer(){clearInterval(timer);if($('auto').checked)timer=setInterval(()=>load(true),600000)}
+
+// ---- Settings dialog ----
+let cfgState=null;
+const lines=t=>t.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);
+function renderFeeds(){
+  $('s_src').innerHTML=cfgState.builtin_sources.concat(cfgState.snapshot_sources.filter(x=>!cfgState.builtin_sources.includes(x))).map(n=>{
+    const snap=!cfgState.builtin_sources.includes(n);
+    return `<label style="display:inline-block;margin-right:12px"><input type="checkbox" data-src="${esc(n)}" ${cfgState.disabled_sources.includes(n)?'':'checked'} ${snap?'disabled':''}> ${esc(n)}${snap?' (snapshot)':''}</label>`}).join('');
+  $('s_feeds').innerHTML=cfgState.custom_feeds.map((f,i)=>`<div class="row"><input type="text" value="${esc(f.name)}" data-fn="${i}" placeholder="name"><input type="url" value="${esc(f.url)}" data-fu="${i}" placeholder="https://…/feed.rss"><button type="button" data-rm="${i}">✕</button></div>`).join('');
+}
+async function openCfg(){
+  cfgState=await (await fetch('/api/settings')).json();
+  $('s_roles').value=cfgState.target_roles.join('\n');$('s_kw').value=cfgState.keywords.join(', ');
+  $('s_floor').value=cfgState.salary_floor_php;$('s_err').textContent='';renderFeeds();$('dlg').showModal();
+}
+function readCfg(){
+  document.querySelectorAll('[data-fn]').forEach(e=>cfgState.custom_feeds[e.dataset.fn].name=e.value);
+  document.querySelectorAll('[data-fu]').forEach(e=>cfgState.custom_feeds[e.dataset.fu].url=e.value);
+  const off=[...document.querySelectorAll('[data-src]:not(:disabled)')].filter(e=>!e.checked).map(e=>e.dataset.src);
+  return {target_roles:lines($('s_roles').value),keywords:lines($('s_kw').value),salary_floor_php:+$('s_floor').value||0,
+    custom_feeds:cfgState.custom_feeds.filter(f=>f.name||f.url),disabled_sources:off};
+}
+$('cfg').onclick=openCfg;$('s_cancel').onclick=()=>$('dlg').close();
+$('s_addfeed').onclick=()=>{readCfg();cfgState.custom_feeds.push({name:'',url:''});renderFeeds()};
+$('s_feeds').onclick=e=>{const b=e.target.closest('[data-rm]');if(!b)return;readCfg();cfgState.custom_feeds.splice(+b.dataset.rm,1);renderFeeds()};
+$('s_save').onclick=async()=>{
+  const r=await fetch('/api/settings',{method:'POST',body:JSON.stringify(readCfg())});const j=await r.json();
+  if(!r.ok){$('s_err').textContent=(j.errors||['Could not save']).join(' · ');return}
+  $('s_save').textContent='Saving…';location.reload()};
+$('i_go').onclick=async()=>{
+  let rows;try{rows=JSON.parse($('i_json').value)}catch(e){$('s_err').textContent='That is not valid JSON.';return}
+  const r=await fetch('/api/ingest',{method:'POST',body:JSON.stringify({source:$('i_name').value||'custom',jobs:rows})});const j=await r.json();
+  $('s_err').textContent='';if(j.saved!==undefined){$('s_err').style.color='var(--ok)';$('s_err').textContent='Imported '+j.saved+' jobs into "'+j.source+'". Click Save and reload to see them.'}};
 setTimer();init();
 </script>
 </body>

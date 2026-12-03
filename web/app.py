@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "server"))
 import job_server as js  # noqa: E402
 
 PROFILE = js._profile()
+SETTINGS = js.SETTINGS
 HIDDEN = ROOT / "data" / "hidden.json"
 BLOCKED = ROOT / "data" / "blocked_sources.json"
 APPLIED = ROOT / "data" / "applied.json"   # {normalized_url: "YYYY-MM-DD"}
@@ -44,8 +45,80 @@ def save_hidden(h):
     HIDDEN.write_text(json.dumps(sorted(h)))
 
 TTL = 300
-FOCUS = {s.lower() for s in PROFILE.get("focus_skills", [])}
-SKILLS = sorted({s.lower() for g in PROFILE["skills"].values() for s in g if len(s) > 2})
+FOCUS: set = set()
+SKILLS: list = []
+
+
+def apply_settings():
+    """Re-read profile.json + data/settings.json (target roles, keywords, salary floor) into the live profile."""
+    global FOCUS, SKILLS
+    PROFILE.clear()
+    PROFILE.update(js._profile())
+    FOCUS = {s.lower() for s in PROFILE.get("focus_skills", [])}
+    SKILLS = sorted({s.lower() for g in PROFILE["skills"].values() for s in g if len(s) > 2} | FOCUS)
+    CACHE.clear()
+
+
+apply_settings()
+
+BUILTIN = list(js.SOURCES)
+
+
+def _public_http(url: str) -> bool:
+    """Only plain http(s) URLs to public hosts (a custom feed must not point at this machine or the LAN)."""
+    import ipaddress, socket
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        for fam, _, _, _, addr in socket.getaddrinfo(u.hostname, None):
+            ip = ipaddress.ip_address(addr[0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def settings_view():
+    st = js._settings()
+    ext = sorted(f.stem for f in EXT_DIR.glob("*.json")) if EXT_DIR.exists() else []
+    return {
+        "target_roles": PROFILE["target_roles"],
+        "keywords": [k for s in PROFILE["search_keyword_sets"] for k in s],
+        "salary_floor_php": PROFILE["preferences"]["accept_hybrid_onsite_if_salary_php_per_month_at_least"],
+        "custom_feeds": st.get("custom_feeds", []),
+        "disabled_sources": st.get("disabled_sources", []),
+        "builtin_sources": BUILTIN,
+        "snapshot_sources": ext,
+    }
+
+
+def save_settings(body):
+    kw = [re.sub(r"\s+", " ", str(k)).strip().lower() for k in body.get("keywords", [])]
+    kw = list(dict.fromkeys(k for k in kw if 0 < len(k) <= 40))
+    roles = [str(r).strip()[:80] for r in body.get("target_roles", []) if str(r).strip()]
+    feeds, errs = [], []
+    for f in body.get("custom_feeds", []):
+        name = re.sub(r"[^a-z0-9_-]", "", str(f.get("name", "")).lower())[:30]
+        url = str(f.get("url", "")).strip()
+        if not name or name in BUILTIN:
+            errs.append(f"feed name '{f.get('name','')}' is empty or reserved"); continue
+        if not _public_http(url):
+            errs.append(f"{name}: URL must be a public http(s) address"); continue
+        feeds.append({"name": name, "url": url})
+    if errs:
+        return None, errs
+    st = {
+        "target_roles": roles, "keywords": kw,
+        "salary_floor_php": max(0, int(body.get("salary_floor_php") or 0)),
+        "custom_feeds": feeds,
+        "disabled_sources": [str(x) for x in body.get("disabled_sources", [])],
+    }
+    SETTINGS.parent.mkdir(exist_ok=True)
+    SETTINGS.write_text(json.dumps(st, indent=1))
+    apply_settings()
+    return settings_view(), []
 
 
 def score(j):
@@ -214,6 +287,10 @@ class H(BaseHTTPRequestHandler):
             (EXT_DIR / f"{src}.json").write_text(json.dumps(jobs))
             CACHE.clear()
             return self.send(200, json.dumps({"saved": len(jobs), "source": src}), "application/json")
+        if u.path == "/api/settings":
+            n = int(self.headers.get("Content-Length") or 0)
+            res, errs = save_settings(json.loads(self.rfile.read(n) or b"{}"))
+            return self.send(400 if errs else 200, json.dumps({"errors": errs} if errs else res), "application/json")
         if u.path in ("/api/apply", "/api/unapply"):
             n = int(self.headers.get("Content-Length") or 0)
             key = js._norm_url(json.loads(self.rfile.read(n) or b"{}").get("url", ""))
@@ -265,6 +342,8 @@ class H(BaseHTTPRequestHandler):
             self.send(200, json.dumps(sorted(load_blocked())), "application/json")
         elif u.path == "/api/hidden":
             self.send(200, json.dumps(sorted(load_hidden())), "application/json")
+        elif u.path == "/api/settings":
+            self.send(200, json.dumps(settings_view()), "application/json")
         elif u.path == "/api/profile":
             self.send(200, json.dumps({"roles": PROFILE["target_roles"], "sets": PROFILE["search_keyword_sets"]}), "application/json")
         elif u.path in ("/", "/index.html"):

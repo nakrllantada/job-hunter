@@ -18,7 +18,8 @@ It is built for a Philippines-based developer who wants **work-from-home first**
 - Fit score from your skills and focus stack (title match weighted most).
 - Flags listings that mention application/training fees, or look unpaid/commission-only (ignores "we will never ask you to pay").
 - Web UI: role and focus filters (multi-select), salary-only, new-this-week, hide-flagged, skip (hide) jobs, block a whole site, mark **Done applying**, NEW badges, merge-style auto-refresh every 10 minutes.
-- Extra boards (JobStreet PH, OnlineJobs.ph, LinkedIn, Jobgether) via snapshot files, see [Adding other job boards](#adding-other-job-boards).
+- **Dynamic settings**: edit target positions, keywords and salary floor, toggle sources and add RSS/JSON feeds from the UI.
+- Extra boards (JobStreet PH, OnlineJobs.ph, LinkedIn, Jobgether) via browser collectors and snapshot files, see [Adding other job boards](#adding-other-job-boards).
 
 ## Requirements
 
@@ -76,11 +77,31 @@ python3 web/app.py      # open http://localhost:8765
 
 The first load can take about 10 seconds while the feeds are fetched (results are cached for 5 minutes). The server binds to `127.0.0.1` only.
 
-State is stored as JSON in `data/` (git-ignored): `hidden.json` (skipped jobs), `blocked_sources.json`, `applied.json`, `first_seen.json` (NEW badges), `seen.json`, and `external/*.json`.
+State is stored as JSON in `data/` (git-ignored): `settings.json` (UI settings), `hidden.json` (skipped jobs), `blocked_sources.json`, `applied.json`, `first_seen.json` (NEW badges), `seen.json`, and `external/*.json`.
+
+## Customising from the web UI (no file editing)
+
+Click **⚙ Settings** in the web app to:
+
+- **Edit your target positions** and **search keywords** (each keyword becomes a search term and a focus filter) and the **salary floor** for hybrid/on-site roles. Saved to `data/settings.json`, which overrides `profile.json`, and the MCP server / `/find-jobs` read the same settings.
+- **Turn built-in sources on or off** (Remotive, RemoteOK, Jobicy, Himalayas, We Work Remotely).
+- **Add a new website as a source**: paste any **RSS/Atom feed** or **JSON jobs feed** URL and give it a name. It is fetched on every refresh and filtered by your keywords. JSON feeds can be a list or an object with a `jobs` / `data` / `results` / `items` array; common field names (`title`, `url`/`link`, `company`, `location`, `description`, `date`, `salary`) are recognised. Feed URLs must be public `http(s)` addresses.
+- **Import listings from any other site** by pasting JSON (see below).
 
 ## Adding other job boards
 
-Boards without a public API (JobStreet PH, OnlineJobs.ph, LinkedIn, Jobgether, ...) are loaded from snapshot files in `data/external/<source>.json`, one file per source. The file name becomes the source name shown in the UI. Format (see [docs/external-snapshot.example.json](docs/external-snapshot.example.json)):
+Sites without a feed (JobStreet PH, OnlineJobs.ph, LinkedIn, Jobgether, ...) are loaded from snapshot files, `data/external/<source>.json`, one per site. The file name is the source name shown in the UI.
+
+**Ready-made collectors** live in [`collectors/`](collectors): `jobstreet.js`, `onlinejobs.js`, `linkedin.js`, `jobgether.js`. Each one is a script you paste into your browser's DevTools console while on that site (your own signed-in session; nothing is sent anywhere). It copies the listings to your clipboard. Then either:
+
+```bash
+python3 tools/ingest.py jobstreet        # merges the clipboard (macOS) into data/external/jobstreet.json, de-duplicated by URL
+python3 tools/ingest.py jobstreet jobs.json   # or from a file; add --replace to overwrite
+```
+
+or paste the JSON into **⚙ Settings → Add listings from another website**. To support a brand-new site, copy a collector, change the URLs/selectors, and use any source name.
+
+Snapshot format (see [docs/external-snapshot.example.json](docs/external-snapshot.example.json)):
 
 ```json
 [
@@ -98,7 +119,7 @@ Boards without a public API (JobStreet PH, OnlineJobs.ph, LinkedIn, Jobgether, .
 ]
 ```
 
-`setup` is one of `Remote`, `Hybrid`, `On-site` (anything else is treated as unknown). You can fill these files by hand, with a browser script, or by letting Claude collect listings from pages you are signed in to, then `POST` the list to `http://localhost:8765/api/ingest` as `{"source": "name", "jobs": [...]}`. These snapshots do not auto-refresh; re-collect them when you want fresh results.
+`setup` is `Remote`, `Hybrid` or `On-site` (anything else is treated as unknown, and unknown/hybrid/on-site roles are kept only above your salary floor). Snapshots do not auto-refresh; re-run a collector when you want fresh results. Site markup changes over time, so a collector may need small selector fixes.
 
 ## Project layout
 
@@ -109,8 +130,10 @@ web/index.html            Single-page UI (vanilla JS)
 .claude/commands/         /find-jobs slash command
 profile.example.json      Template profile (copy to profile.json)
 .mcp.json.example         Template MCP config (copy to .mcp.json)
+collectors/               Browser-console scripts that collect listings from job boards
+tools/ingest.py           Merges collected JSON into data/external/
 docs/                     Example snapshot format
-data/, results/           Local state and saved results (git-ignored)
+data/, results/           Local state, settings and saved results (git-ignored)
 ```
 
 ## Notes and limitations
