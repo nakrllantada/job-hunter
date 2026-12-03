@@ -1,0 +1,15 @@
+# Personal / local state - never commit
+profile.json
+.mcp.json
+data/
+results/
+resume*
+*.pdf
+
+# Python / OS
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+.claude/settings.local.json

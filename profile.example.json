@@ -1,0 +1,80 @@
+{
+  "name": "Your Name",
+  "headline": "Senior Full Stack Developer (X years)",
+  "location": "City, Country",
+  "portfolio": "https://your-portfolio.example",
+  "currently_employed": true,
+  "current_employer_note": "Optional note, e.g. prefers roles compatible with keeping the current job (part-time, contract, flexible hours) unless pay is very high.",
+  "target_roles": [
+    "Laravel / PHP Developer",
+    "React / Vue / JavaScript Developer",
+    "WordPress Developer"
+  ],
+  "search_keyword_sets": [
+    [
+      "laravel"
+    ],
+    [
+      "php"
+    ],
+    [
+      "react"
+    ],
+    [
+      "vue"
+    ],
+    [
+      "wordpress"
+    ],
+    [
+      "javascript"
+    ]
+  ],
+  "skills": {
+    "backend": [
+      "PHP",
+      "Laravel",
+      "MySQL"
+    ],
+    "frontend": [
+      "JavaScript",
+      "React",
+      "Vue.js",
+      "Tailwind CSS"
+    ],
+    "cloud_devops": [
+      "AWS",
+      "Docker",
+      "Linux"
+    ]
+  },
+  "preferences": {
+    "priority_setup": "WFH",
+    "accept_hybrid_onsite_if_salary_php_per_month_at_least": 100000,
+    "prefer_compatible_with_current_job": true,
+    "eligible_locations": "Must allow candidates in the Philippines (Worldwide / Anywhere / APAC / Asia / Philippines)."
+  },
+  "fx_to_php": {
+    "PHP": 1,
+    "USD": 58,
+    "EUR": 63,
+    "GBP": 73,
+    "AUD": 38,
+    "CAD": 42,
+    "SGD": 43
+  },
+  "focus_keywords": [
+    "laravel",
+    "react"
+  ],
+  "focus_skills": [
+    "laravel",
+    "php",
+    "react",
+    "vue.js",
+    "vue",
+    "jquery",
+    "wordpress",
+    "javascript"
+  ]
+}

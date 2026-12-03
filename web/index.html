@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Hunter</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1c2330;--mut:#6b7587;--line:#e3e7ee;--acc:#2b5fd9;--ok:#16794a;--warn:#a15c00}
+@media(prefers-color-scheme:dark){:root{--bg:#10141b;--card:#171d27;--fg:#e6eaf2;--mut:#8b96a8;--line:#273041;--acc:#6b9bff;--ok:#4cc38a;--warn:#e0a33a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+header{padding:20px 16px 8px;max-width:1200px;margin:auto}
+h1{margin:0 0 4px;font-size:22px}.sub{color:var(--mut);font-size:13px}
+.bar{max-width:1200px;margin:8px auto;padding:0 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 11px}
+button{cursor:pointer}button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+input[type=search]{flex:1;min-width:180px}
+main{max-width:1200px;margin:auto;padding:8px 16px 40px}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;min-width:820px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);cursor:pointer;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.t{font-weight:600}.c{color:var(--mut);font-size:13px}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.wfh{color:var(--ok);border-color:var(--ok)}.hyb,.ons{color:var(--warn);border-color:var(--warn)}
+.fit{font-weight:700}.sk{color:var(--mut);font-size:12px}
+a.apply{color:#fff;background:var(--acc);padding:6px 12px;border-radius:8px;text-decoration:none;white-space:nowrap}
+button.lnk{border:0;background:none;color:var(--mut);font-size:12px;padding:4px 0;text-decoration:underline}
+.chip.off{text-decoration:line-through;opacity:.55}
+tr.newrow td{background:color-mix(in srgb,var(--acc) 9%,transparent)}
+.msg{padding:30px;text-align:center;color:var(--mut)}
+.new{color:var(--acc);font-size:11px;font-weight:700;margin-left:6px}
+</style>
+</head>
+<body>
+<header><h1>Job Hunter</h1><div class="sub" id="meta">Loading…</div></header>
+<div class="bar" id="roles"></div>
+<div class="bar" id="sites"></div>
+<div class="bar">
+  <input type="search" id="q" placeholder="Filter by title, company, skill…">
+  <label><input type="checkbox" id="sal"> Salary listed only</label>
+  <label><input type="checkbox" id="fresh"> New this week</label>
+  <label><input type="checkbox" id="free"> Hide fee / unpaid flags</label>
+  <label><input type="checkbox" id="showapp"> Show applied (<span id="ac">0</span>)</label>
+  <label><input type="checkbox" id="showhid"> Show skipped (<span id="hc">0</span>)</label>
+  <button id="refresh">Refresh</button>
+  <label><input type="checkbox" id="auto" checked> Auto-refresh (10 min)</label>
+</div>
+<div id="toast" style="display:none;max-width:1200px;margin:6px auto;padding:8px 16px;background:var(--acc);color:#fff;border-radius:8px;font-weight:600"></div>
+<main><div class="wrap"><table>
+<thead><tr><th data-k="fit">Fit ▾</th><th data-k="title">Job title</th><th data-k="company">Company</th><th data-k="setup">Setup</th><th data-k="salary_min_php_month">Salary</th><th data-k="fee_flag">Cost to apply</th><th data-k="posted">Posted</th><th>Apply</th><th></th></tr></thead>
+<tbody id="rows"><tr><td colspan="9" class="msg">Loading jobs…</td></tr></tbody></table></div></main>
+<script>
+const $=id=>document.getElementById(id);
+let applied={},blocked=new Set(),hidden=new Set(),jobs=[],role=null,sortK='fit',sortDir=-1,timer;
+const nu=u=>u.split('?')[0].replace(/\/+$/,'').toLowerCase();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function cost(j){
+  let o=j.fee_flag?'<span class="pill hyb" title="The listing text mentions a fee or payment from the applicant. Do not pay anything to apply.">⚠ Fee mentioned</span>'
+    :'<span class="pill wfh" title="No applicant fee found in the listing text. Not a guarantee: never pay to apply.">Free</span>';
+  if(j.unpaid_flag)o+='<div><span class="pill hyb" style="margin-top:4px" title="Listing mentions unpaid, volunteer, equity-only or commission-only work">Unpaid / commission?</span></div>';
+  return o}
+function fmtDate(s){if(!s)return'';const d=new Date(s);const days=Math.floor((Date.now()-d)/864e5);return days<=0?'Today':days+'d ago'}
+function renderSites(){
+  const c={};jobs.forEach(j=>c[j.source]=(c[j.source]||0)+1);blocked.forEach(s=>c[s]=c[s]||0);
+  $('sites').innerHTML='<span class="c">Sites (click to block/unblock):</span>'+Object.keys(c).sort().map(s=>
+    `<button class="chip ${blocked.has(s)?'off':''}" data-s="${esc(s)}" data-a="${blocked.has(s)?'unblock_source':'block_source'}">${esc(s)} (${c[s]})${blocked.has(s)?' · blocked':''}</button>`).join('');
+}
+function render(){
+  renderSites();renderFocus();
+  const q=$('q').value.toLowerCase(),weekAgo=Date.now()-7*864e5;
+  let v=jobs.filter(j=>!blocked.has(j.source)&&($('showapp').checked||!applied[nu(j.url)])&&(!sel.size||(matchAll?[...sel].every(f=>(j.focus||[]).includes(f)):[...sel].some(f=>(j.focus||[]).includes(f))))&&($('showhid').checked||!hidden.has(nu(j.url)))&&(!q||(j.title+' '+j.company+' '+j.matched_skills.join(' ')).toLowerCase().includes(q))
+    &&(!$('sal').checked||j.salary_text)&&(!$('free').checked||!(j.fee_flag||j.unpaid_flag))&&(!$('fresh').checked||(j.posted&&new Date(j.posted)>weekAgo)));
+  v.sort((a,b)=>{let x=a[sortK]??'',y=b[sortK]??'';return (x>y?1:x<y?-1:0)*sortDir});
+  $('rows').innerHTML=v.length?v.map(j=>{
+    const sc=j.salary_text?esc(j.salary_text)+(j.salary_min_php_month?` <span class="c">(~₱${(j.salary_min_php_month/1000).toFixed(0)}k/mo)</span>`:''):'<span class="c">Not listed</span>';
+    const isNew=j._added||(j.first_seen&&j.first_seen*1000>Date.now()-864e5);
+    return `<tr${isNew?' class="newrow"':''}><td class="fit">${j.fit}<div class="sk">${esc(j.matched_skills.join(', '))}</div></td>
+    <td><span class="t">${esc(j.title)}</span>${isNew?'<span class="new">NEW</span>':''}<div class="c">${esc(j.location)} · ${esc(j.source)}${j.job_type?' · '+esc(j.job_type):''}</div></td>
+    <td>${esc(j.company)}</td><td><span class="pill ${j.setup==='WFH'?'wfh':'hyb'}" ${j.setup==='Unknown'?'title="Site did not state a setup; usually means on-site"':''}>${esc(j.setup==='Unknown'?'On-site?':j.setup)}</span></td><td>${sc}</td>
+    <td>${cost(j)}</td><td class="c">${fmtDate(j.posted)}</td><td><a class="apply" href="${esc(j.url)}" target="_blank" rel="noopener">Apply</a></td>
+    <td style="white-space:nowrap">${applied[nu(j.url)]?`<span class="pill wfh">✓ Applied ${esc(applied[nu(j.url)])}</span><div><button class="lnk" data-u="${esc(j.url)}" data-a="unapply">Unmark applied</button></div>`:`<button data-u="${esc(j.url)}" data-a="apply" title="I already applied to this job">✓ Done applying</button>`}<div style="margin-top:4px">${hidden.has(nu(j.url))?`<button data-u="${esc(j.url)}" data-a="unhide">Unhide</button>`:`<button data-u="${esc(j.url)}" data-a="hide" title="Not interested: skip this job (removed from the list)">✕ Skip</button>`}<div><button class="lnk" data-s="${esc(j.source)}" data-a="block_source" title="Never show jobs from ${esc(j.source)}">Block ${esc(j.source)}</button></div></div></td></tr>`}).join('')
+    :'<tr><td colspan="9" class="msg">No jobs match.</td></tr>';
+  $('hc').textContent=hidden.size;$('ac').textContent=Object.keys(applied).length;
+  $('meta').textContent=`${v.length} of ${jobs.length} jobs · all remote (WFH) and open to the Philippines · ${$('meta').dataset.t||''}`;
+}
+async function load(refresh){
+  if(!jobs.length)$('rows').innerHTML='<tr><td colspan="9" class="msg">Fetching live listings…</td></tr>';
+  else $('meta').dataset.t='refreshing…';
+  const p=new URLSearchParams();if(refresh)p.set('refresh',1);
+  try{
+    const r=await (await fetch('/api/jobs?'+p)).json();
+    if(r.error)throw new Error(r.error);
+    const have=new Map(jobs.map(j=>[nu(j.url),j]));
+    const fresh=[];
+    for(const j of r.jobs){
+      const old=have.get(nu(j.url));
+      if(old)Object.assign(old,j,{_added:old._added});   // update existing row in place
+      else{if(jobs.length)j._added=true;fresh.push(j)}
+    }
+    jobs=[...fresh,...jobs];                               // keep the current list, add the new jobs
+    const errs=Object.keys(r.source_errors).length?' · source errors: '+Object.keys(r.source_errors).join(', '):'';
+    $('meta').dataset.t='updated '+r.fetched_at+errs;
+    const t=$('toast');
+    if(fresh.length&&jobs.length>fresh.length){t.textContent=`+${fresh.length} new job${fresh.length>1?'s':''} added at ${r.fetched_at.slice(11,16)}`;t.style.display='block';setTimeout(()=>t.style.display='none',15000)}
+    render();
+  }catch(e){
+    if(jobs.length){$('meta').dataset.t='refresh failed: '+e.message;render()}
+    else $('rows').innerHTML=`<tr><td colspan="9" class="msg">Failed: ${esc(e.message)}</td></tr>`}
+}
+const FOCUS=['laravel','php','react','vue','jquery','wordpress','javascript'];const LABEL={laravel:'Laravel',php:'PHP',react:'React',vue:'Vue',jquery:'jQuery',wordpress:'WordPress',javascript:'JavaScript'};let sel=new Set();
+function renderFocus(){
+  const c={};jobs.forEach(j=>(j.focus||[]).forEach(f=>c[f]=(c[f]||0)+1));
+  $('roles').innerHTML=`<button data-f="" class="${sel.size?'':'on'}">All focus</button>`+FOCUS.map(f=>`<button data-f="${f}" class="${sel.has(f)?'on':''}">${LABEL[f]} (${c[f]||0})</button>`).join('')
+    +`<label style="margin-left:6px"><input type="checkbox" id="all" ${matchAll?'checked':''}> must match all selected</label>`;
+}
+let matchAll=false;
+function init(){
+  $('roles').onclick=e=>{
+    if(e.target.id==='all'){matchAll=e.target.checked;render();return}
+    const b=e.target.closest('button[data-f]');if(!b)return;
+    if(!b.dataset.f)sel.clear();else sel.has(b.dataset.f)?sel.delete(b.dataset.f):sel.add(b.dataset.f);
+    render()};
+  load(false);
+}
+$('sites').onclick=e=>siteClick(e);
+async function siteClick(e){const b=e.target.closest('button[data-s]');if(!b)return;
+  const r=await fetch('/api/'+b.dataset.a,{method:'POST',body:JSON.stringify({source:b.dataset.s})});
+  blocked=new Set(await r.json());render()}
+$('rows').onclick=async e=>{if(e.target.closest('button[data-s]'))return siteClick(e);const b=e.target.closest('button[data-a]');if(!b)return;
+  const r=await fetch('/api/'+b.dataset.a,{method:'POST',body:JSON.stringify({url:b.dataset.u})});
+  const res=await r.json();if(b.dataset.a==='apply'||b.dataset.a==='unapply')applied=res;else hidden=new Set(res);render()};
+fetch('/api/blocked').then(r=>r.json()).then(a=>{blocked=new Set(a);render()});
+fetch('/api/applied').then(r=>r.json()).then(a=>{applied=a;render()});
+fetch('/api/hidden').then(r=>r.json()).then(a=>{hidden=new Set(a);render()});
+document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortDir=sortK===k?-sortDir:-1;sortK=k;render()});
+['q','sal','fresh','free','showhid','showapp'].forEach(i=>$(i).addEventListener('input',render));
+$('refresh').onclick=()=>load(true);
+$('auto').onchange=setTimer;
+function setTimer(){clearInterval(timer);if($('auto').checked)timer=setInterval(()=>load(true),600000)}
+setTimer();init();
+</script>
+</body>
+</html>
